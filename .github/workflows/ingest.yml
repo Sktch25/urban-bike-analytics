@@ -17,5 +17,6 @@ jobs:
       - env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python src/ingest_bronze.py 
+          python src/ingest_bronze.py
           python src/transform_silver.py
+          python src/transform_gold.py
