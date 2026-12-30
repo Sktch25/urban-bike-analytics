@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import psycopg
 
 GBFS_DISCOVERY_URL = "https://gbfs.citibikenyc.com/gbfs/2.3/gbfs.json"
@@ -15,12 +17,24 @@ def compute_hash(payload: dict | list) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
+def get_http_session() -> requests.Session:
+    retry = Retry(
+        total=4,
+        backoff_factor=5,  # waits 5s, 10s, 20s, 40s (or respects Retry-After)
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET"],
+        respect_retry_after_header=True,
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
 def fetch_gbfs_feeds() -> list[tuple[str, str, dict]]:
     resp = requests.get(GBFS_DISCOVERY_URL, timeout=30)
     resp.raise_for_status()
     feeds = resp.json()["data"]["en"]["feeds"]
     feed_urls = {f["name"]: f["url"] for f in feeds}
-
     results = []
     for name in ("station_information", "station_status"):
         r = requests.get(feed_urls[name], timeout=30)
@@ -29,7 +43,7 @@ def fetch_gbfs_feeds() -> list[tuple[str, str, dict]]:
     return results
 
 
-def fetch_open_meteo() -> tuple[str, str, dict]:
+def fetch_open_meteo(session: requests.Session) -> tuple[str, str, dict]:
     params = {
         "latitude": 40.7128,
         "longitude": -74.0060,
@@ -44,7 +58,7 @@ def fetch_open_meteo() -> tuple[str, str, dict]:
         ]),
         "timezone": "America/New_York",
     }
-    resp = requests.get(OPEN_METEO_URL, params=params, timeout=30)
+    resp = session.get(OPEN_METEO_URL, params=params, timeout=30)
     resp.raise_for_status()
     return ("open_meteo", "hourly_forecast_nyc", resp.json())
 
@@ -62,9 +76,15 @@ def main() -> None:
         print("ERROR: DATABASE_URL environment variable is not set.", file=sys.stderr)
         sys.exit(1)
 
+    session = get_http_session()
     snapshots = []
     snapshots.extend(fetch_gbfs_feeds())
-    snapshots.append(fetch_open_meteo())
+
+    try:
+        snapshots.append(fetch_open_meteo(session))
+    except requests.RequestException as e:
+        print(f"WARNING: Open-Meteo skipped due to request error: {e}", file=sys.stderr)
+
     snapshots.append(fetch_nyc_events())
 
     insert_sql = """

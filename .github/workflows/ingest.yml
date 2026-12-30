@@ -2,7 +2,7 @@ name: Daily Bronze Ingestion
 
 on:
   schedule:
-    - cron: '0 8 * * *' # Runs daily at 08:00 UTC
+    - cron: '23 8 * * *' # Runs daily at 08:00 UTC
   workflow_dispatch:     # Allows manual trigger from GitHub UI
 
 jobs:
